@@ -38,7 +38,6 @@
       padding-bottom: env(safe-area-inset-bottom);
     }
 
-    /* Header */
     header {
       display: flex;
       align-items: center;
@@ -93,7 +92,6 @@
       transform: scale(0.94);
     }
 
-    /* Chat Area */
     #chat {
       flex: 1;
       overflow-y: auto;
@@ -140,7 +138,15 @@
       text-align: center;
     }
 
-    /* Input Bar */
+    .msg.error {
+      align-self: center;
+      background: rgba(255, 59, 48, 0.15);
+      border: 1px solid rgba(255, 59, 48, 0.4);
+      color: #ff6b6b;
+      font-size: 13px;
+      text-align: center;
+    }
+
     .input-bar {
       padding: 10px 14px 14px;
       background: var(--bg);
@@ -189,7 +195,6 @@
       box-shadow: 0 4px 14px var(--accent-glow);
     }
 
-    /* Voice Call Overlay (ChatGPT Voice Style) */
     #voiceOverlay {
       position: fixed;
       inset: 0;
@@ -273,11 +278,6 @@
       line-height: 1.4;
     }
 
-    .voice-controls {
-      display: flex;
-      gap: 24px;
-    }
-
     .end-call-btn {
       width: 68px;
       height: 68px;
@@ -293,7 +293,6 @@
       cursor: pointer;
     }
 
-    /* Settings Modal */
     #settingsModal {
       position: fixed;
       inset: 0;
@@ -368,13 +367,14 @@
       <h1>БыдлоГПТ</h1>
     </div>
     <div class="header-btns">
+      <button class="icon-btn" id="copyMagicLinkBtn" title="Скопировать ссылку с ключом для телефона">🔗</button>
       <button class="icon-btn" id="clearChatBtn" title="Очистить чат">🗑️</button>
       <button class="icon-btn" id="openSettingsBtn" title="Настройки">⚙️</button>
     </div>
   </header>
 
   <main id="chat">
-    <div class="msg system">Нажми ⚙️, вставь ключ Groq (gsk_...), и можем базарить текстом или по звонку.</div>
+    <div class="msg system">Нажми ⚙️, вставь новый ключ Groq (gsk_...), и можем базарить текстом или по звонку.</div>
   </main>
 
   <div class="input-bar">
@@ -383,7 +383,6 @@
     <button class="action-btn" id="callBtn" title="Голосовой звонок">📞</button>
   </div>
 
-  <!-- Режим звонка -->
   <div id="voiceOverlay">
     <div class="voice-header">
       <h2>БыдлоГПТ на связи</h2>
@@ -401,13 +400,12 @@
     </div>
   </div>
 
-  <!-- Настройки -->
   <div id="settingsModal">
     <div class="modal-sheet">
       <h3>Настройки БыдлоГПТ</h3>
 
       <div class="field">
-        <label>Groq API Key (обязательно, начинается с gsk_)</label>
+        <label>Groq API Key (начинается с gsk_)</label>
         <input type="password" id="groqKeyInput" placeholder="gsk_..." />
       </div>
 
@@ -454,11 +452,11 @@
 3. КРИТИЧЕСКИ ВАЖНО ДЛЯ ОЗВУЧКИ: Твой ответ сразу идет в синтезатор речи. НИКОГДА не используй смайлики, эмодзи, списки, хештеги, скобки со вздохами (*смеется*) и звездочки. Пиши только то, что произносится вслух. Передавай эмоции восклицательными знаками, тире и многоточиями.
 4. Отвечай коротко и хлестко — 1–3 предложения максимум. Никогда не извиняйся и не читай мораль.`;
 
-    // Элементы DOM
     const chatEl = document.getElementById("chat");
     const textInput = document.getElementById("textInput");
     const sendBtn = document.getElementById("sendBtn");
     const callBtn = document.getElementById("callBtn");
+    const copyMagicLinkBtn = document.getElementById("copyMagicLinkBtn");
     const clearChatBtn = document.getElementById("clearChatBtn");
     const openSettingsBtn = document.getElementById("openSettingsBtn");
     const settingsModal = document.getElementById("settingsModal");
@@ -467,7 +465,15 @@
     const elKeyGroup = document.getElementById("elKeyGroup");
     const elVoiceGroup = document.getElementById("elVoiceGroup");
 
-    // Состояние
+    // Автоматический захват ключа из хэша ссылки (#key=gsk_...)
+    if (window.location.hash.startsWith("#key=")) {
+      const hashKey = decodeURIComponent(window.location.hash.replace("#key=", "")).trim();
+      if (hashKey) {
+        localStorage.setItem("bgpt_groq_key", hashKey);
+        window.history.replaceState(null, "", window.location.pathname);
+      }
+    }
+
     let config = {
       groqKey: localStorage.getItem("bgpt_groq_key") || "",
       model: localStorage.getItem("bgpt_model") || "llama-3.3-70b-versatile",
@@ -477,10 +483,13 @@
       prompt: localStorage.getItem("bgpt_prompt") || DEFAULT_PROMPT
     };
 
+    if (config.groqKey) {
+      chatEl.innerHTML = '<div class="msg system">Ключ подхвачен. Пиши или жми 📞 для звонка.</div>';
+    }
+
     let history = [{ role: "system", content: config.prompt }];
     let currentAudio = null;
 
-    // Инициализация полей настроек
     function loadSettingsUI() {
       document.getElementById("groqKeyInput").value = config.groqKey;
       document.getElementById("modelSelect").value = config.model;
@@ -508,7 +517,7 @@
     });
 
     saveSettingsBtn.addEventListener("click", () => {
-      config.groqKey = document.getElementById("groqKeyInput").value.trim();
+      config.groqKey = document.getElementById("groqKeyInput").value.replace(/\s+/g, "");
       config.model = document.getElementById("modelSelect").value;
       config.ttsProvider = ttsProviderSelect.value;
       config.elKey = document.getElementById("elKeyInput").value.trim();
@@ -527,6 +536,21 @@
       addMessage("Настройки сохранены.", "system");
     });
 
+    // Кнопка генерации ссылки для мгновенного переноса ключа на iPhone
+    copyMagicLinkBtn.addEventListener("click", async () => {
+      if (!config.groqKey) {
+        addMessage("Сначала вставь ключ в ⚙️, потом жми 🔗.", "system");
+        return;
+      }
+      const magicUrl = `${window.location.origin}${window.location.pathname}#key=${encodeURIComponent(config.groqKey)}`;
+      try {
+        await navigator.clipboard.writeText(magicUrl);
+        addMessage("Ссылка с ключом скопирована! Отправь её себе в Избранное в Telegram и открой на iPhone — ключ введётся сам.", "system");
+      } catch {
+        prompt("Скопируй эту ссылку и открой на iPhone:", magicUrl);
+      }
+    });
+
     clearChatBtn.addEventListener("click", () => {
       history = [{ role: "system", content: config.prompt }];
       chatEl.innerHTML = '<div class="msg system">Память очищена. Начинай заново.</div>';
@@ -540,10 +564,9 @@
       chatEl.scrollTop = chatEl.scrollHeight;
     }
 
-    // Запрос к Groq LLM
     async function askGroq(userText) {
       if (!config.groqKey) {
-        addMessage("Сначала вставь Groq API Key в настройках (⚙️)!", "system");
+        addMessage("Сначала вставь Groq API Key в настройках (⚙️)!", "error");
         return null;
       }
 
@@ -565,8 +588,9 @@
       });
 
       if (!res.ok) {
-        const err = await res.text();
-        throw new Error(`Groq Error: ${err}`);
+        const errData = await res.json().catch(() => ({}));
+        const msg = errData?.error?.message || `HTTP ${res.status}`;
+        throw new Error(msg);
       }
 
       const data = await res.json();
@@ -575,7 +599,6 @@
       return reply;
     }
 
-    // Озвучка ответа
     function speakText(text) {
       return new Promise(async (resolve) => {
         const cleanText = text.replace(/[*#_~`]/g, "");
@@ -605,11 +628,10 @@
               return;
             }
           } catch (e) {
-            console.error("ElevenLabs fallback to browser:", e);
+            console.error("ElevenLabs fallback:", e);
           }
         }
 
-        // Встроенный голос браузера / системы
         window.speechSynthesis.cancel();
         const utter = new SpeechSynthesisUtterance(cleanText);
         utter.lang = "ru-RU";
@@ -624,7 +646,6 @@
       });
     }
 
-    // Текстовая отправка
     async function handleTextSend() {
       const text = textInput.value.trim();
       if (!text) return;
@@ -640,7 +661,7 @@
           await speakText(reply);
         }
       } catch (e) {
-        addMessage("Ошибка связи с Groq. Проверь ключ.", "system");
+        addMessage(`Ошибка Groq: ${e.message}`, "error");
       }
     }
 
@@ -649,7 +670,6 @@
       if (e.key === "Enter") handleTextSend();
     });
 
-    // === ГОЛОСОВОЙ РЕЖИМ (ЗВОНОК С VAD) ===
     const voiceOverlay = document.getElementById("voiceOverlay");
     const voiceStateText = document.getElementById("voiceStateText");
     const liveTranscript = document.getElementById("liveTranscript");
@@ -802,8 +822,8 @@
         if (isCalling) listenLoop();
       } catch (err) {
         console.error(err);
-        liveTranscript.textContent = "Сбой сети, пробую снова...";
-        setTimeout(() => { if (isCalling) listenLoop(); }, 1000);
+        liveTranscript.textContent = `Ошибка: ${err.message}`;
+        setTimeout(() => { if (isCalling) listenLoop(); }, 2000);
       }
     }
 
