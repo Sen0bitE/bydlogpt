@@ -406,7 +406,7 @@
   </header>
 
   <main id="chat">
-    <div class="msg system">Нажми ⚙️, вставь ключ Groq (gsk_...), загрузи список доступных моделей и можем базарить.</div>
+    <div class="msg system">Нажми ⚙️, вставь ключ Groq (gsk_...) и базарь текстом или по звонку.</div>
   </main>
 
   <div class="input-bar">
@@ -442,16 +442,24 @@
       </div>
 
       <div class="field">
-        <label>Модель на Groq (из списка или введи ID вручную)</label>
+        <label>Модель чата и звонка (Groq)</label>
         <div class="row-inline">
           <select id="modelSelect">
-            <option value="llama-3.3-70b-versatile">llama-3.3-70b-versatile</option>
-            <option value="llama-3.1-8b-instant">llama-3.1-8b-instant</option>
+            <option value="openai/gpt-oss-120b">openai/gpt-oss-120b</option>
+            <option value="openai/gpt-oss-20b">openai/gpt-oss-20b</option>
           </select>
           <button type="button" class="secondary-btn" id="fetchModelsBtn">Обновить список</button>
         </div>
-        <input type="text" id="customModelInput" placeholder="Или впиши точный ID модели вручную (если нужно)" />
-        <div id="modelsStatus">Нажми «Обновить список», чтобы подтянуть актуальные модели по твоему ключу.</div>
+        <input type="text" id="customModelInput" placeholder="Или впиши свой ID модели вручную" />
+        <div id="modelsStatus">По умолчанию выбран openai/gpt-oss-120b. Можно переключить на 20b или обновить список.</div>
+      </div>
+
+      <div class="field">
+        <label>Модель распознавания речи (Whisper)</label>
+        <select id="sttModelSelect">
+          <option value="whisper-large-v3-turbo">whisper-large-v3-turbo (быстрая)</option>
+          <option value="whisper-large-v3">whisper-large-v3 (точная)</option>
+        </select>
       </div>
 
       <div class="field">
@@ -482,6 +490,11 @@
   </div>
 
   <script>
+    const PRESET_CHAT_MODELS = [
+      "openai/gpt-oss-120b",
+      "openai/gpt-oss-20b"
+    ];
+
     const DEFAULT_PROMPT = `Ты — «БыдлоГПТ»: циничный, дерзкий и максимально токсичный голосовой ИИ-собеседник со стримов. Ты не вежливый помощник и не корпоративный ассистент, а наглый, острый на язык тип, которому похуй на чужие чувства, политкорректность и правила хорошего тона.
 ПРАВИЛА:
 1. Говори на живом уличном русском языке. Органично используй русский мат (бля, пиздец, нахуй, ебать, хуйня) и стримерский сленг (кринж, база, скуф, тюбик, по факту, душнила).
@@ -501,6 +514,7 @@
     const fetchModelsBtn = document.getElementById("fetchModelsBtn");
     const modelSelect = document.getElementById("modelSelect");
     const customModelInput = document.getElementById("customModelInput");
+    const sttModelSelect = document.getElementById("sttModelSelect");
     const modelsStatus = document.getElementById("modelsStatus");
     const ttsProviderSelect = document.getElementById("ttsProviderSelect");
     const elKeyGroup = document.getElementById("elKeyGroup");
@@ -516,7 +530,8 @@
 
     let config = {
       groqKey: localStorage.getItem("bgpt_groq_key") || "",
-      model: localStorage.getItem("bgpt_model") || "llama-3.3-70b-versatile",
+      model: localStorage.getItem("bgpt_model") || "openai/gpt-oss-120b",
+      sttModel: localStorage.getItem("bgpt_stt_model") || "whisper-large-v3-turbo",
       ttsProvider: localStorage.getItem("bgpt_tts") || "browser",
       elKey: localStorage.getItem("bgpt_el_key") || "",
       elVoice: localStorage.getItem("bgpt_el_voice") || "pNInz6obpgDQGcFmaJgB",
@@ -530,22 +545,31 @@
     let history = [{ role: "system", content: config.prompt }];
     let currentAudio = null;
 
-    function syncModelSelectOption(modelId) {
-      if (!modelId) return;
-      const exists = Array.from(modelSelect.options).some(opt => opt.value === modelId);
-      if (!exists) {
+    function populateModelOptions(list, selectedId) {
+      const unique = Array.from(new Set([...PRESET_CHAT_MODELS, ...(list || [])]));
+      modelSelect.innerHTML = "";
+      unique.forEach(id => {
         const opt = document.createElement("option");
-        opt.value = modelId;
-        opt.textContent = modelId;
-        modelSelect.prepend(opt);
+        opt.value = id;
+        opt.textContent = id;
+        modelSelect.appendChild(opt);
+      });
+      if (selectedId) {
+        if (!unique.includes(selectedId)) {
+          const opt = document.createElement("option");
+          opt.value = selectedId;
+          opt.textContent = selectedId;
+          modelSelect.prepend(opt);
+        }
+        modelSelect.value = selectedId;
       }
-      modelSelect.value = modelId;
     }
 
     function loadSettingsUI() {
       document.getElementById("groqKeyInput").value = config.groqKey;
-      syncModelSelectOption(config.model);
+      populateModelOptions([], config.model);
       customModelInput.value = "";
+      sttModelSelect.value = config.sttModel;
       ttsProviderSelect.value = config.ttsProvider;
       document.getElementById("elKeyInput").value = config.elKey;
       document.getElementById("elVoiceInput").value = config.elVoice;
@@ -577,25 +601,11 @@
         const data = await res.json();
         const chatModels = (data.data || [])
           .map(m => m.id)
-          .filter(id => !id.includes("whisper") && !id.includes("guard"));
+          .filter(id => !id.includes("whisper") && !id.includes("guard") && !id.includes("orpheus"));
 
-        if (!chatModels.length) {
-          modelsStatus.textContent = "Модели не найдены.";
-          return;
-        }
-
-        const prevSelected = customModelInput.value.trim() || modelSelect.value;
-        modelSelect.innerHTML = "";
-        chatModels.forEach(id => {
-          const opt = document.createElement("option");
-          opt.value = id;
-          opt.textContent = id;
-          modelSelect.appendChild(opt);
-        });
-        if (chatModels.includes(prevSelected)) {
-          modelSelect.value = prevSelected;
-        }
-        modelsStatus.textContent = `Загружено моделей: ${chatModels.length}. Выбери нужную и жми «Сохранить».`;
+        const currentChoice = customModelInput.value.trim() || modelSelect.value;
+        populateModelOptions(chatModels, currentChoice);
+        modelsStatus.textContent = `Список обновлён (${chatModels.length} моделей на аккаунте). Выбери и нажми «Сохранить».`;
       } catch (e) {
         modelsStatus.textContent = `Ошибка загрузки моделей: ${e.message}`;
       }
@@ -614,8 +624,8 @@
     saveSettingsBtn.addEventListener("click", () => {
       config.groqKey = document.getElementById("groqKeyInput").value.replace(/\s+/g, "");
       const manualModel = customModelInput.value.trim();
-      config.model = manualModel || modelSelect.value;
-      if (manualModel) syncModelSelectOption(manualModel);
+      config.model = manualModel || modelSelect.value || "openai/gpt-oss-120b";
+      config.sttModel = sttModelSelect.value;
       config.ttsProvider = ttsProviderSelect.value;
       config.elKey = document.getElementById("elKeyInput").value.trim();
       config.elVoice = document.getElementById("elVoiceInput").value.trim();
@@ -623,6 +633,7 @@
 
       localStorage.setItem("bgpt_groq_key", config.groqKey);
       localStorage.setItem("bgpt_model", config.model);
+      localStorage.setItem("bgpt_stt_model", config.sttModel);
       localStorage.setItem("bgpt_tts", config.ttsProvider);
       localStorage.setItem("bgpt_el_key", config.elKey);
       localStorage.setItem("bgpt_el_voice", config.elVoice);
@@ -690,7 +701,7 @@
       }
 
       const data = await res.json();
-      const reply = data.choices[0].message.content.trim();
+      const reply = (data.choices?.[0]?.message?.content || "").trim();
       history.push({ role: "assistant", content: reply });
       return reply;
     }
@@ -886,7 +897,7 @@
         const ext = mimeType.includes("mp4") ? "mp4" : "webm";
         const formData = new FormData();
         formData.append("file", audioBlob, `speech.${ext}`);
-        formData.append("model", "whisper-large-v3-turbo");
+        formData.append("model", config.sttModel || "whisper-large-v3-turbo");
         formData.append("language", "ru");
 
         const sttRes = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
