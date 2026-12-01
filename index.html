@@ -278,6 +278,11 @@
       line-height: 1.4;
     }
 
+    .voice-controls {
+      display: flex;
+      gap: 24px;
+    }
+
     .end-call-btn {
       width: 68px;
       height: 68px;
@@ -346,6 +351,33 @@
       outline: none;
     }
 
+    .row-inline {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .row-inline select {
+      flex: 1;
+    }
+
+    .secondary-btn {
+      background: var(--surface-light);
+      color: var(--text);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      padding: 11px 14px;
+      border-radius: 12px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    #modelsStatus {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
     .save-btn {
       background: var(--accent);
       color: #fff;
@@ -374,7 +406,7 @@
   </header>
 
   <main id="chat">
-    <div class="msg system">Нажми ⚙️, вставь новый ключ Groq (gsk_...), и можем базарить текстом или по звонку.</div>
+    <div class="msg system">Нажми ⚙️, вставь ключ Groq (gsk_...), загрузи список доступных моделей и можем базарить.</div>
   </main>
 
   <div class="input-bar">
@@ -410,11 +442,16 @@
       </div>
 
       <div class="field">
-        <label>Модель на Groq</label>
-        <select id="modelSelect">
-          <option value="llama-3.3-70b-versatile">Llama 3.3 70B (Лучший юмор и мат)</option>
-          <option value="llama-3.1-8b-instant">Llama 3.1 8B (Молниеносная)</option>
-        </select>
+        <label>Модель на Groq (из списка или введи ID вручную)</label>
+        <div class="row-inline">
+          <select id="modelSelect">
+            <option value="llama-3.3-70b-versatile">llama-3.3-70b-versatile</option>
+            <option value="llama-3.1-8b-instant">llama-3.1-8b-instant</option>
+          </select>
+          <button type="button" class="secondary-btn" id="fetchModelsBtn">Обновить список</button>
+        </div>
+        <input type="text" id="customModelInput" placeholder="Или впиши точный ID модели вручную (если нужно)" />
+        <div id="modelsStatus">Нажми «Обновить список», чтобы подтянуть актуальные модели по твоему ключу.</div>
       </div>
 
       <div class="field">
@@ -461,11 +498,14 @@
     const openSettingsBtn = document.getElementById("openSettingsBtn");
     const settingsModal = document.getElementById("settingsModal");
     const saveSettingsBtn = document.getElementById("saveSettingsBtn");
+    const fetchModelsBtn = document.getElementById("fetchModelsBtn");
+    const modelSelect = document.getElementById("modelSelect");
+    const customModelInput = document.getElementById("customModelInput");
+    const modelsStatus = document.getElementById("modelsStatus");
     const ttsProviderSelect = document.getElementById("ttsProviderSelect");
     const elKeyGroup = document.getElementById("elKeyGroup");
     const elVoiceGroup = document.getElementById("elVoiceGroup");
 
-    // Автоматический захват ключа из хэша ссылки (#key=gsk_...)
     if (window.location.hash.startsWith("#key=")) {
       const hashKey = decodeURIComponent(window.location.hash.replace("#key=", "")).trim();
       if (hashKey) {
@@ -484,15 +524,28 @@
     };
 
     if (config.groqKey) {
-      chatEl.innerHTML = '<div class="msg system">Ключ подхвачен. Пиши или жми 📞 для звонка.</div>';
+      chatEl.innerHTML = `<div class="msg system">Ключ подхвачен. Модель: ${config.model}. Пиши или жми 📞 для звонка.</div>`;
     }
 
     let history = [{ role: "system", content: config.prompt }];
     let currentAudio = null;
 
+    function syncModelSelectOption(modelId) {
+      if (!modelId) return;
+      const exists = Array.from(modelSelect.options).some(opt => opt.value === modelId);
+      if (!exists) {
+        const opt = document.createElement("option");
+        opt.value = modelId;
+        opt.textContent = modelId;
+        modelSelect.prepend(opt);
+      }
+      modelSelect.value = modelId;
+    }
+
     function loadSettingsUI() {
       document.getElementById("groqKeyInput").value = config.groqKey;
-      document.getElementById("modelSelect").value = config.model;
+      syncModelSelectOption(config.model);
+      customModelInput.value = "";
       ttsProviderSelect.value = config.ttsProvider;
       document.getElementById("elKeyInput").value = config.elKey;
       document.getElementById("elVoiceInput").value = config.elVoice;
@@ -506,6 +559,48 @@
       elVoiceGroup.style.display = show ? "flex" : "none";
     }
 
+    fetchModelsBtn.addEventListener("click", async () => {
+      const key = document.getElementById("groqKeyInput").value.replace(/\s+/g, "") || config.groqKey;
+      if (!key) {
+        modelsStatus.textContent = "Сначала введи Groq API Key выше.";
+        return;
+      }
+      modelsStatus.textContent = "Загружаю модели с Groq...";
+      try {
+        const res = await fetch("https://api.groq.com/openai/v1/models", {
+          headers: { "Authorization": `Bearer ${key}` }
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData?.error?.message || `HTTP ${res.status}`);
+        }
+        const data = await res.json();
+        const chatModels = (data.data || [])
+          .map(m => m.id)
+          .filter(id => !id.includes("whisper") && !id.includes("guard"));
+
+        if (!chatModels.length) {
+          modelsStatus.textContent = "Модели не найдены.";
+          return;
+        }
+
+        const prevSelected = customModelInput.value.trim() || modelSelect.value;
+        modelSelect.innerHTML = "";
+        chatModels.forEach(id => {
+          const opt = document.createElement("option");
+          opt.value = id;
+          opt.textContent = id;
+          modelSelect.appendChild(opt);
+        });
+        if (chatModels.includes(prevSelected)) {
+          modelSelect.value = prevSelected;
+        }
+        modelsStatus.textContent = `Загружено моделей: ${chatModels.length}. Выбери нужную и жми «Сохранить».`;
+      } catch (e) {
+        modelsStatus.textContent = `Ошибка загрузки моделей: ${e.message}`;
+      }
+    });
+
     ttsProviderSelect.addEventListener("change", toggleELFields);
     openSettingsBtn.addEventListener("click", () => {
       loadSettingsUI();
@@ -518,7 +613,9 @@
 
     saveSettingsBtn.addEventListener("click", () => {
       config.groqKey = document.getElementById("groqKeyInput").value.replace(/\s+/g, "");
-      config.model = document.getElementById("modelSelect").value;
+      const manualModel = customModelInput.value.trim();
+      config.model = manualModel || modelSelect.value;
+      if (manualModel) syncModelSelectOption(manualModel);
       config.ttsProvider = ttsProviderSelect.value;
       config.elKey = document.getElementById("elKeyInput").value.trim();
       config.elVoice = document.getElementById("elVoiceInput").value.trim();
@@ -533,10 +630,9 @@
 
       history[0] = { role: "system", content: config.prompt };
       settingsModal.classList.remove("active");
-      addMessage("Настройки сохранены.", "system");
+      addMessage(`Настройки сохранены (модель: ${config.model}).`, "system");
     });
 
-    // Кнопка генерации ссылки для мгновенного переноса ключа на iPhone
     copyMagicLinkBtn.addEventListener("click", async () => {
       if (!config.groqKey) {
         addMessage("Сначала вставь ключ в ⚙️, потом жми 🔗.", "system");
